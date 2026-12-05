@@ -133,12 +133,70 @@
 
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
 
-- 接続先と、使ったモデル：
+- 接続先と、使ったモデル：Google Gemini API、gemini-3.5-flash-lite。
 - API の仕様（認証・リクエストとレスポンスの形）：
+
+  HTTPS POSTでgenerateContentを呼び出す。
+  認証にはx-goog-api-keyヘッダーを使用する。
+  リクエストはcontents、role、parts、textで構成される。
+  assistantロールはmodelに変換する。
+  レスポンスはcandidates[0].content.partsから回答を取得し、
+  usageMetadataからトークン数を確認する。
+  finishReasonで生成の終了理由を確認する。
 - API キーの渡し方：
+
+  CodespacesのGEMINI_API_KEYをAWS Secrets Managerに登録した。
+  TerraformではシークレットのARNのみを参照し、
+  Lambdaの実行時にGetSecretValueでAPIキーを取得する。
+  IAMポリシーは対象シークレットのみに限定した。
+  取得したキーはLambdaの実行環境内でキャッシュする。
+  APIキーをソースコードやTerraform stateに保存しない構成とした。
 - 観測した失敗と、その原因・修正の根拠：
+
+  会話の2回目の質問でfinishReasonがMAX_TOKENSとなった。
+  出力508トークンに対しmaxOutputTokensが512であったため、
+  出力上限に到達したことが原因と判断した。
+
+  maxOutputTokensを512から1024に変更して再デプロイした。
+  同じ2つの質問で再検証した結果、
+  2回目は出力600トークン、finishReasonはSTOPとなった。
+  出力上限による打ち切りが解消したことを確認した。
+  ただし出力上限の拡大はコスト増加につながる可能性がある。
 - 動作の結果（Lambda のログなど）：
+
+  Plan: 1 to add, 1 to change, 0 to destroy.
+  Apply complete! Resources: 1 added, 1 changed, 0 destroyed.
+
+  | 測定 | 入力 | 出力 | 実行時間(ms) | 終了理由 |
+  |---|---:|---:|---:|---|
+  | 改善前1回目 | 16 | 385 | 5044.80 | STOP |
+  | 改善前2回目 | 417 | 508 | 3865.36 | MAX_TOKENS |
+  | 改善後1回目 | 16 | 358 | 4915.41 | STOP |
+  | 改善後2回目 | 390 | 600 | 3658.33 | STOP |
+
+  Using model: gemini-3.5-flash-lite
+  最大メモリ使用量は全て92MBであった。
+  会話履歴を含む複数回の質問でもAPI応答を確認した。
+  AIによるコード変更案を利用し、
+  Terraform planとCloudWatch Logsを自分で確認した。
 - 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+
+  LambdaのソースコードとTerraform定義を元に戻し、
+  model_idをNova Liteに変更した。
+
+  Plan: 0 to add, 1 to change, 1 to destroy.
+
+  Gemini用IAMポリシーと環境変数を削除し、
+  Bedrockへの接続処理に復旧した。
+
+  Using model: us.amazon.nova-lite-v1:0
+
+  Bedrockから正常に回答が返ることを確認した。
+  Lambda実行時間は3697.82ms、最大メモリ使用量は90MB。
+
+  切り戻し後のterraform planでは、
+  No changes. Your infrastructure matches the configuration.
+  と表示され、構成差分がないことを確認した。
 
 ### 発展2 の記録
 
