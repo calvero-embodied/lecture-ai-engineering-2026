@@ -80,8 +80,8 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎
-- やったこと：TerraformによるAWS環境の構築、Cognito認証、Bedrockによる回答生成、CloudWatch Logsの確認、未認証アクセスの拒否確認、月額費用の試算を行った。
+- どこまで進んだか：発展2（2-1のGreenへの全面切り替えまで）
+- やったこと：TerraformによるAWS環境の構築、Cognito認証、Bedrockによる回答生成、未認証アクセスの拒否確認、月額費用の試算、Nova LiteとNova Microの比較、Gemini APIへの接続、Secrets ManagerによるAPIキー管理、出力トークン上限の改善、Lambdaのバージョン管理とエイリアス化、カナリアリリース、Greenへの全面切り替え、AWSリソースの削除を実施した。
 - 基礎の記録：
 
   - 動作：
@@ -117,17 +117,81 @@
     料金参照先：https://aws.amazon.com/bedrock/pricing/
     AWS公式解説：https://aws.amazon.com/blogs/machine-learning/effective-cost-optimization-strategies-for-amazon-bedrock/
 
-- AI ツールを使った箇所と、自分で確かめた範囲：ChatGPTを用いてコマンドの確認、Terraformのエラー解消、planの確認、ログ分析、費用計算、回答の整理を行った。AWSへのログイン、planの確認、apply、画面からの質問、curlによる認証確認、ログ取得は自分で実行した。
-- 気づき・疑問：会話履歴により入力トークン数が増加することを実測できた。また、IAMのResourceがワイルドカードになっているため、商用環境では最小権限化が必要だと考えた。CloudWatchへの回答全文の出力についても、機密情報保護の観点で検討が必要だと感じた。
+- AI ツールを使った箇所と、自分で確かめた範囲：ChatGPTを利用してTerraformの設定変更、Pythonコードの実装、エラーの原因分析、ログの集計、費用試算、カナリアリリースの判断基準の検討、回答の整理を行った。AWSへのログイン、コード変更、planの確認、apply、ブラウザからの質問、curlによる認証確認、AWS CLIによる動作検証、CloudWatch Logsの取得、切り替えの判断とリソースの削除は自分で実施した。
+- 気づき・疑問：会話履歴により入力トークン数が増加することを実測できた。また、モデルの評価には推論単価だけでなく、実際の出力トークン数、回答品質、応答性能を組み合わせた判断が必要だと感じた。Geminiへの接続では、APIの正常応答だけでなくfinishReasonも確認することの重要性を学んだ。APIキーの安全な管理やIAMの最小権限化、CloudWatchへの回答全文の記録に伴う機密情報保護も重要だと考えた。カナリアリリースでは、事前に判断基準を設定し、観測数が不足した場合に追加測定することが重要だと理解した。Lambdaのエイリアスを利用することで、API Gatewayやアプリケーション本体の再デプロイなしに配信先を変更できる点も有用だと感じた。
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
 - 変更したところと理由：
+
+  terraform.tfvarsのmodel_idを
+  us.amazon.nova-lite-v1:0から
+  us.amazon.nova-micro-v1:0に変更した。
+
+  より低コストなモデルに変更することで、
+  回答品質、応答性能、推論費用にどのような差が
+  生じるかを確認するためである。
+
 - plan の差分（最後の行と、変わるリソース）：
+
+  Plan: 0 to add, 1 to change, 0 to destroy.
+
+  aws_lambda_function.chatの環境変数MODEL_IDのみが変更された。
+  LambdaのソースコードやAPI Gatewayなどに変更はなかった。
+
+  Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+
 - 変更の前後の結果（同じ質問での違い）：
+
+  新しい会話を開始し、両モデルに同じ質問を送信した。
+
+  質問：
+  ゼロトラストセキュリティとは何ですか？
+  3つのポイントで説明してください。
+
+  | 比較項目 | Nova Lite | Nova Micro |
+  |---|---:|---:|
+  | 入力トークン数 | 17 | 17 |
+  | 出力トークン数 | 327 | 398 |
+  | Lambda実行時間(ms) | 4359.90 | 3945.63 |
+  | Billed Duration(ms) | 4702 | 4292 |
+  | Init Duration(ms) | 341.44 | 345.77 |
+  | 最大メモリ使用量(MB) | 90 | 90 |
+  | stopReason | end_turn | end_turn |
+  | 推論費用の試算(USD) | 0.00007950 | 0.000056315 |
+
+  両モデルとも質問に対応した回答を生成した。
+  Nova Microでは最小権限の原則への言及も確認でき、
+  今回の質問では明確な品質低下は見られなかった。
+
+  Nova MicroはNova Liteより出力トークン数が多かったが、
+  参考単価に基づく推論費用は約29.2%低かった。
+  Lambda実行時間も約9.5%短かった。
+
+  ただし、各モデル1回ずつの測定であり、
+  応答性能や回答品質の一般的な優劣を示すものではない。
+
 - 戻し方と、戻した結果：
+
+  terraform.tfvarsのmodel_idを
+  us.amazon.nova-lite-v1:0に戻した。
+
+  Plan: 0 to add, 1 to change, 0 to destroy.
+
+  Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+
+  CloudWatch Logsで以下の出力を確認した。
+
+  Using model: us.amazon.nova-lite-v1:0
+
+  Lambda実行時間は4893.25ms、
+  Billed Durationは5270ms、
+  Init Durationは375.84ms、
+  最大メモリ使用量は90MBであった。
+
+  Nova Liteで正常に回答が生成されることを確認した。
 
 ### 発展1 の記録
 
@@ -203,23 +267,110 @@
 <!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
 
 - 2-1 判断の基準（Green を出す前に決めたもの）：
+
+  ・APIエラーが0件であること。
+  ・質問に対して適切な回答が返ること。
+  ・ウォーム時の平均実行時間がBlueの2倍以内であること。
+  ・Greenへの10%の確率的な振り分けを確認すること。
+  ・Greenの呼び出しを最低3回観測すること。
+  ・同一トークン数を仮定した推論費用がBlueより安価であること。
+
+  30回のリクエストを送信し、Greenの観測数が
+  不足する場合は追加測定する。
+  基準を満たさない場合はBlueに切り戻す。
 - 2-1 Green の変更：
+
+  Lambdaのpublishをtrueに変更し、バージョン管理を有効化した。
+  liveエイリアスを作成し、API Gatewayの接続先を変更した。
+  Version 1（Nova Lite）をBlueとして固定し、
+  Version 2（Nova Micro）をGreenとして発行した。
+  Terraformでstable_versionとcanary_weightを管理し、
+  Blue 90%、Green 10%のカナリア配信を実施した。
 - 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
+
+  エイリアス化：
+  Plan: 3 to add, 3 to change, 2 to destroy.
+
+  カナリアリリース：
+  Plan: 0 to add, 2 to change, 0 to destroy.
+
+  Greenへの全面切り替え：
+  Plan: 0 to add, 1 to change, 0 to destroy.
+
+  切り戻し：未実施。
 - 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
+
+  最初の30回ではBlueが28件、Greenが2件であった。
+  Greenの観測数が事前に定めた基準の3件に達しなかったため、
+  20回の追加測定を実施した。
+
+  | 評価項目 | Blue | Green |
+  |---|---:|---:|
+  | 呼び出し回数 | 44 | 6 |
+  | 実測配信比率 | 88% | 12% |
+  | ウォーム時の測定数 | 44 | 5 |
+  | 平均実行時間(ms) | 1649.83 | 1269.16 |
+  | 最短実行時間(ms) | 1075.22 | 1148.21 |
+  | 最長実行時間(ms) | 2910.95 | 1410.64 |
+
+  全50件でアプリケーションのステータスコード200を確認し、
+  エラーは0件であった。
+  Greenのウォーム時平均実行時間はBlueの0.769倍で、
+  約23.1%短かった。
+
+  CloudWatch Logsのログストリームのバージョン番号と
+  Using modelの出力から、モデルの振り分けを確認した。
+
+  Greenの6件の回答内容も確認した。
+  一部に最小権限への言及不足や表現上の問題があったが、
+  今回の質問にはおおむね適切な回答が得られた。
+  同一トークン数を仮定した場合、参考単価ベースで
+  Nova Microの推論費用はNova Liteより約41.7%低い。
+  ただしサンプル数が少なく、一般的な性能や品質を
+  保証するものではない。
+  また、性能集計は直近30分間のウォーム時ログを対象とした。
 - 2-1 切り替えたか、切り戻したか、その理由：
-- 2-1 切り戻しにかかった時間：
-- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
-- 2-2 使った AI と、指示（貼り付け）：
-- 2-2 ① デプロイの報告と、自分の判断：
-- 2-2 ② カナリアの状況の報告と、自分の判断：
-- 2-2 ③ 切り替えの報告と、自分の判断：
-- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+
+  事前に定めた判断基準を満たしたため、
+  Green（Version 2）への100%切り替えを実施した。
+  Lambda本体やAPI Gatewayを再デプロイせず、
+  liveエイリアスのみを更新した。
+
+  Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+
+  エイリアスの更新は1秒で完了した。
+  get-aliasでVersion 2、RoutingConfigがnullであることを確認した。
+  CloudWatch Logsでも以下のモデルが実行されたことを確認した。
+
+  [2] Using model: us.amazon.nova-micro-v1:0
+
+  切り替え後のLambda実行時間は4213.87msであった。
+- 2-1 切り戻しにかかった時間：未実施のため未測定。
+- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：未実施。
+- 2-2 使った AI と、指示（貼り付け）：発展2-2は未実施。
+- 2-2 ① デプロイの報告と、自分の判断：未実施。
+- 2-2 ② カナリアの状況の報告と、自分の判断：未実施。
+- 2-2 ③ 切り替えの報告と、自分の判断：未実施。
+- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：未実施。
 
 ## 片付け
 
-<!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
-     期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
-
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
+- 片付けの状況：済
 - `terraform destroy` の最後の行：
-- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
+
+  Apply complete! Resources: 0 added, 0 changed, 37 destroyed.
+
+  保存したdestroy planをterraform applyで適用した。
+  CloudFrontを含む37件のリソースの削除が完了した。
+  terraform state listでも管理中のリソースがないことを確認した。
+
+- state 用のバケットの削除：
+
+  Versions: 34 件を削除しました。
+  DeleteMarkers: 21 件を削除しました。
+  バケット simplechat-tfstate-<ACCOUNT_ID>-us-east-1 を削除しました。
+
+- その他：
+
+  Terraformの管理外で作成したSecrets Managerの
+  simplechat/gemini-api-keyについても削除要求が成功した。
